@@ -30,14 +30,15 @@ async def test_profiles_keep_progress_and_quality_feedback(tmp_path: Path, monke
         created = await client.post("/api/profiles", json={"display_name": "Alex"})
         profile = created.json()
         duplicate = await client.post("/api/profiles", json={"display_name": "alex"})
+        lesson_id = (await client.get("/api/lessons/today")).json()["id"]
         initial = await client.get(f"/api/profiles/{profile['id']}/lessons/today/progress")
         known = await client.put(
             f"/api/profiles/{profile['id']}/lessons/today/progress/0",
-            json={"mastery_state": "known"},
+            json={"lesson_id": lesson_id, "mastery_state": "known"},
         )
         reviewed = await client.put(
             f"/api/profiles/{profile['id']}/lessons/today/progress/1",
-            json={"mastery_state": "review", "quality_rating": "too_hard"},
+            json={"lesson_id": lesson_id, "mastery_state": "review", "quality_rating": "too_hard"},
         )
         saved = await client.get(f"/api/profiles/{profile['id']}/lessons/today/progress")
 
@@ -65,14 +66,22 @@ async def test_profile_progress_rejects_invalid_requests(tmp_path: Path, monkeyp
         blank = await client.post("/api/profiles", json={"display_name": " "})
         created = await client.post("/api/profiles", json={"display_name": "Alex"})
         profile_id = created.json()["id"]
+        lesson_id = (await client.get("/api/lessons/today")).json()["id"]
         empty = await client.put(f"/api/profiles/{profile_id}/lessons/today/progress/0", json={})
         missing = await client.get("/api/profiles/999/lessons/today/progress")
         out_of_range = await client.put(
             f"/api/profiles/{profile_id}/lessons/today/progress/99",
-            json={"mastery_state": "known"},
+            json={"lesson_id": lesson_id, "mastery_state": "known"},
         )
+        stale = await client.put(
+            f"/api/profiles/{profile_id}/lessons/today/progress/0",
+            json={"lesson_id": "stale-lesson", "mastery_state": "known"},
+        )
+        progress = await client.get(f"/api/profiles/{profile_id}/lessons/today/progress")
 
     assert blank.status_code == 422
     assert empty.status_code == 422
     assert missing.status_code == 404
     assert out_of_range.status_code == 404
+    assert stale.status_code == 409
+    assert progress.json()["items"] == []

@@ -138,16 +138,19 @@
     index: number,
     update: { mastery_state?: MasteryState; quality_rating?: QualityRating }
   ): Promise<void> {
-    if (activeProfileId === null || saving) return;
+    if (activeProfileId === null || !lesson || saving) return;
     saving = true;
     profileError = '';
     try {
       const response = await fetch(`/api/profiles/${activeProfileId}/lessons/today/progress/${index}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(update)
+        body: JSON.stringify({ lesson_id: lesson.id, ...update })
       });
-      if (!response.ok) throw new Error(`API returned ${response.status}`);
+      if (!response.ok) {
+        const body = await response.json();
+        throw new Error(body.detail ?? `API returned ${response.status}`);
+      }
       progress = await response.json();
     } catch (reason) {
       profileError = reason instanceof Error ? reason.message : 'Could not save progress.';

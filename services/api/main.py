@@ -68,6 +68,8 @@ def save_today_progress(
     if update.mastery_state is None and update.quality_rating is None:
         raise HTTPException(422, "Provide mastery_state or quality_rating.")
     lesson = current_lesson()
+    if update.lesson_id != lesson.id:
+        raise HTTPException(409, "Today's lesson changed. Reload the page before saving progress.")
     if vocabulary_index < 0 or vocabulary_index >= len(lesson.core_vocabulary):
         raise HTTPException(404, "Vocabulary item not found.")
     progress = update_lesson_progress(
