@@ -35,7 +35,7 @@ def test_release_runs_once_then_only_confirms_published_lesson(tmp_path: Path, m
     def fake_content(value: date) -> Path:
         calls.append("content")
         draft = pipeline.draft_path(value)
-        draft.parent.mkdir(parents=True)
+        draft.parent.mkdir(parents=True, exist_ok=True)
         draft.write_text("{}")
         return draft
 
@@ -53,6 +53,9 @@ def test_release_runs_once_then_only_confirms_published_lesson(tmp_path: Path, m
         target.write_text("{}")
         return target
 
+    incomplete_draft = pipeline.draft_path(lesson_date)
+    incomplete_draft.parent.mkdir(parents=True)
+    incomplete_draft.write_text("{}")
     monkeypatch.setattr(pipeline, "generate_content", fake_content)
     monkeypatch.setattr(pipeline, "generate_audio", fake_stage("audio"))
     monkeypatch.setattr(pipeline, "review", fake_stage("review"))
@@ -85,7 +88,7 @@ def test_release_logs_failure_and_raises_without_publishing(tmp_path: Path, monk
     assert not (tmp_path / "lessons" / "2026-07-12.json").exists()
 
 
-def test_generate_content_persists_draft_and_analysis_before_audio(tmp_path: Path, monkeypatch) -> None:
+def test_generate_content_recovers_incomplete_package_before_audio(tmp_path: Path, monkeypatch) -> None:
     lesson_date = date(2026, 7, 12)
     lesson = DailyLesson.model_validate_json(Path("content/fixtures/daily-lesson.json").read_text())
     analysis = NLPAnalysis.model_validate(
@@ -103,6 +106,9 @@ def test_generate_content_persists_draft_and_analysis_before_audio(tmp_path: Pat
     monkeypatch.setattr(pipeline, "fetch_vikidia_articles", lambda: [])
     monkeypatch.setattr(pipeline, "select_article", lambda _: (source, analysis))
     monkeypatch.setattr(pipeline, "generate_lesson", lambda *args, **kwargs: lesson)
+    incomplete_draft = pipeline.draft_path(lesson_date)
+    incomplete_draft.parent.mkdir(parents=True)
+    incomplete_draft.write_text("incomplete")
 
     draft = pipeline.generate_content(lesson_date)
 

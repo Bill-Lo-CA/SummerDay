@@ -464,8 +464,9 @@ def analysis_path(lesson_date: date) -> Path:
 
 def generate_content(lesson_date: date) -> Path:
     draft = draft_path(lesson_date)
-    if draft.exists():
-        raise FileExistsError(f"Draft already exists: {draft}")
+    analysis_file = analysis_path(lesson_date)
+    if draft.exists() and analysis_file.exists():
+        raise FileExistsError(f"Content package already exists: {draft}")
     source, analysis = find_suitable_article()
     diagnostics: list[dict] = []
     record = {"source_article": asdict(source), "attempts": diagnostics}
@@ -482,7 +483,6 @@ def generate_content(lesson_date: date) -> Path:
         raise
     write_generation_record(lesson_date, record)
     draft.parent.mkdir(parents=True, exist_ok=True)
-    analysis_file = analysis_path(lesson_date)
     analysis_file.parent.mkdir(parents=True, exist_ok=True)
     draft.write_text(lesson.model_dump_json(indent=2) + "\n")
     analysis_file.write_text(analysis.model_dump_json(indent=2) + "\n")
@@ -556,13 +556,14 @@ def write_release_failure(lesson_date: date, stage: str, exc: Exception) -> Path
 
 def release(lesson_date: date) -> Path:
     draft = draft_path(lesson_date)
+    analysis_file = analysis_path(lesson_date)
     published = DATA_DIR / "lessons" / f"{lesson_date.isoformat()}.json"
     stage = "content_generation"
     try:
         if published.exists():
             stage = "publish"
             return publish(lesson_date)
-        if not draft.exists():
+        if not (draft.exists() and analysis_file.exists()):
             generate_content(lesson_date)
         stage = "audio_generation"
         generate_audio(lesson_date)
