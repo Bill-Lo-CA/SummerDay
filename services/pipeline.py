@@ -462,10 +462,19 @@ def analysis_path(lesson_date: date) -> Path:
     return DATA_DIR / "analysis" / f"{lesson_date.isoformat()}.json"
 
 
+def content_package_is_valid(draft: Path, analysis_file: Path) -> bool:
+    try:
+        DailyLesson.model_validate_json(draft.read_text())
+        NLPAnalysis.model_validate_json(analysis_file.read_text())
+    except (OSError, UnicodeDecodeError, ValidationError):
+        return False
+    return True
+
+
 def generate_content(lesson_date: date) -> Path:
     draft = draft_path(lesson_date)
     analysis_file = analysis_path(lesson_date)
-    if draft.exists() and analysis_file.exists():
+    if content_package_is_valid(draft, analysis_file):
         raise FileExistsError(f"Content package already exists: {draft}")
     source, analysis = find_suitable_article()
     diagnostics: list[dict] = []
@@ -563,7 +572,7 @@ def release(lesson_date: date) -> Path:
         if published.exists():
             stage = "publish"
             return publish(lesson_date)
-        if not (draft.exists() and analysis_file.exists()):
+        if not content_package_is_valid(draft, analysis_file):
             generate_content(lesson_date)
         stage = "audio_generation"
         generate_audio(lesson_date)

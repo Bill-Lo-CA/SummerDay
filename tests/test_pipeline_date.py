@@ -55,7 +55,10 @@ def test_release_runs_once_then_only_confirms_published_lesson(tmp_path: Path, m
 
     incomplete_draft = pipeline.draft_path(lesson_date)
     incomplete_draft.parent.mkdir(parents=True)
-    incomplete_draft.write_text("{}")
+    incomplete_draft.write_text(Path("content/fixtures/daily-lesson.json").read_text())
+    incomplete_analysis = pipeline.analysis_path(lesson_date)
+    incomplete_analysis.parent.mkdir(parents=True)
+    incomplete_analysis.write_text("{")
     monkeypatch.setattr(pipeline, "generate_content", fake_content)
     monkeypatch.setattr(pipeline, "generate_audio", fake_stage("audio"))
     monkeypatch.setattr(pipeline, "review", fake_stage("review"))
@@ -108,7 +111,10 @@ def test_generate_content_recovers_incomplete_package_before_audio(tmp_path: Pat
     monkeypatch.setattr(pipeline, "generate_lesson", lambda *args, **kwargs: lesson)
     incomplete_draft = pipeline.draft_path(lesson_date)
     incomplete_draft.parent.mkdir(parents=True)
-    incomplete_draft.write_text("incomplete")
+    incomplete_draft.write_text(lesson.model_dump_json())
+    incomplete_analysis = pipeline.analysis_path(lesson_date)
+    incomplete_analysis.parent.mkdir(parents=True)
+    incomplete_analysis.write_text("{")
 
     draft = pipeline.generate_content(lesson_date)
 
