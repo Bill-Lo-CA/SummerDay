@@ -63,7 +63,7 @@ def test_release_runs_once_then_only_confirms_published_lesson(tmp_path: Path, m
     assert calls == ["content", "audio", "review", "publish", "publish"]
 
 
-def test_release_logs_failure_without_publishing(tmp_path: Path, monkeypatch) -> None:
+def test_release_logs_failure_and_raises_without_publishing(tmp_path: Path, monkeypatch) -> None:
     lesson_date = date(2026, 7, 12)
     calls: list[str] = []
     monkeypatch.setattr(pipeline, "DATA_DIR", tmp_path)
@@ -76,9 +76,10 @@ def test_release_logs_failure_without_publishing(tmp_path: Path, monkeypatch) ->
     monkeypatch.setattr(pipeline, "review", lambda _: calls.append("review"))
     monkeypatch.setattr(pipeline, "publish", lambda _: calls.append("publish"))
 
-    failure = pipeline.release(lesson_date)
+    failure = tmp_path / "release-failures" / "2026-07-12.json"
+    with pytest.raises(RuntimeError, match="release failed; details recorded at"):
+        pipeline.release(lesson_date)
 
-    assert failure == tmp_path / "release-failures" / "2026-07-12.json"
     assert json.loads(failure.read_text())["stage"] == "content_generation"
     assert calls == []
     assert not (tmp_path / "lessons" / "2026-07-12.json").exists()

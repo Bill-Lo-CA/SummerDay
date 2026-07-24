@@ -571,7 +571,8 @@ def release(lesson_date: date) -> Path:
         stage = "publish"
         return publish(lesson_date)
     except Exception as exc:
-        return write_release_failure(lesson_date, stage, exc)
+        failure = write_release_failure(lesson_date, stage, exc)
+        raise RuntimeError(f"release failed; details recorded at {failure}") from None
 
 
 def publish(lesson_date: date) -> Path:
