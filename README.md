@@ -18,9 +18,10 @@ The current branch contains the first daily-lesson vertical slice:
 - Safe `/media/*` delivery, pronunciation review gate, and timezone-aware daily assignment
 - Mutable JSON drafts and immutable date-based published lessons
 - Model-independent tests using fake providers
+- Local, password-free learner profiles with daily vocabulary progress and fit feedback
 
-Accounts, placement, SQLite, ASR, pronunciation scoring, review scheduling, and
-automatic scheduling are not implemented yet.
+Password authentication, placement, review scheduling, personalised lesson
+generation, ASR, and pronunciation scoring are not implemented yet.
 
 ## Requirements
 
@@ -100,6 +101,19 @@ Open <http://localhost:5173>. The API documentation is available at
 
 The `/today` page shows a lesson only after a lesson for the current date has been
 published. Before that, the API returns `404`.
+
+## Local learner profiles
+
+Create a profile on `/today` and switch profiles from the same page. Profiles
+have no password and are only for people sharing one trusted machine. The active
+profile is remembered by that browser; profiles and daily vocabulary feedback are
+stored in the ignored `data/learners.sqlite3` database.
+
+For each vocabulary item, mark `I know it` or `Review it`. The mastery score is
+the percentage of rated items marked known; completion is the percentage of all
+daily items rated. Record vocabulary fit separately as too easy, good fit, too
+hard, or not useful. These signals are recorded now but do not yet personalise
+the shared daily lesson generator.
 
 ## Generate and publish a lesson
 
