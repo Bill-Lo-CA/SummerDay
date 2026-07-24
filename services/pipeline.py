@@ -462,10 +462,20 @@ def analysis_path(lesson_date: date) -> Path:
     return DATA_DIR / "analysis" / f"{lesson_date.isoformat()}.json"
 
 
+def content_package_is_valid(draft: Path, analysis_file: Path) -> bool:
+    try:
+        DailyLesson.model_validate_json(draft.read_text())
+        NLPAnalysis.model_validate_json(analysis_file.read_text())
+    except (OSError, UnicodeDecodeError, ValidationError):
+        return False
+    return True
+
+
 def generate_content(lesson_date: date) -> Path:
     draft = draft_path(lesson_date)
-    if draft.exists():
-        raise FileExistsError(f"Draft already exists: {draft}")
+    analysis_file = analysis_path(lesson_date)
+    if content_package_is_valid(draft, analysis_file):
+        raise FileExistsError(f"Content package already exists: {draft}")
     source, analysis = find_suitable_article()
     diagnostics: list[dict] = []
     record = {"source_article": asdict(source), "attempts": diagnostics}
@@ -482,7 +492,6 @@ def generate_content(lesson_date: date) -> Path:
         raise
     write_generation_record(lesson_date, record)
     draft.parent.mkdir(parents=True, exist_ok=True)
-    analysis_file = analysis_path(lesson_date)
     analysis_file.parent.mkdir(parents=True, exist_ok=True)
     draft.write_text(lesson.model_dump_json(indent=2) + "\n")
     analysis_file.write_text(analysis.model_dump_json(indent=2) + "\n")
@@ -528,6 +537,52 @@ def generate_audio(lesson_date: date) -> Path:
 def generate(lesson_date: date) -> Path:
     generate_content(lesson_date)
     return generate_audio(lesson_date)
+
+
+def release_failure_path(lesson_date: date) -> Path:
+    return DATA_DIR / "release-failures" / f"{lesson_date.isoformat()}.json"
+
+
+def write_release_failure(lesson_date: date, stage: str, exc: Exception) -> Path:
+    path = release_failure_path(lesson_date)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {
+                "date": lesson_date.isoformat(),
+                "failed_at": datetime.now(timezone.utc).isoformat(),
+                "stage": stage,
+                "exception_type": type(exc).__name__,
+                "message": sanitized_error_message(exc),
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n"
+    )
+    return path
+
+
+def release(lesson_date: date) -> Path:
+    draft = draft_path(lesson_date)
+    analysis_file = analysis_path(lesson_date)
+    published = DATA_DIR / "lessons" / f"{lesson_date.isoformat()}.json"
+    stage = "content_generation"
+    try:
+        if published.exists():
+            stage = "publish"
+            return publish(lesson_date)
+        if not content_package_is_valid(draft, analysis_file):
+            generate_content(lesson_date)
+        stage = "audio_generation"
+        generate_audio(lesson_date)
+        stage = "review"
+        review(lesson_date)
+        stage = "publish"
+        return publish(lesson_date)
+    except Exception as exc:
+        failure = write_release_failure(lesson_date, stage, exc)
+        raise RuntimeError(f"release failed; details recorded at {failure}") from None
 
 
 def publish(lesson_date: date) -> Path:
@@ -590,7 +645,7 @@ def review(lesson_date: date) -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Generate or publish a daily lesson.")
-    parser.add_argument("command", choices=("generate", "generate-content", "generate-audio", "review", "publish"))
+    parser.add_argument("command", choices=("generate", "generate-content", "generate-audio", "review", "release", "publish"))
     parser.add_argument("--date", type=date.fromisoformat, default=application_date())
     args = parser.parse_args()
     path = {
@@ -598,6 +653,7 @@ def main() -> None:
         "generate-content": generate_content,
         "generate-audio": generate_audio,
         "review": review,
+        "release": release,
         "publish": publish,
     }[args.command](args.date)
     print(path)
