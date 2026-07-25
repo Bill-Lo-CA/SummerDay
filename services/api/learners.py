@@ -128,7 +128,7 @@ def update_lesson_progress(
             ON CONFLICT(profile_id, lesson_id, vocabulary_index) DO UPDATE SET
                 lexical_item = excluded.lexical_item,
                 mastery_state = COALESCE(excluded.mastery_state, vocabulary_progress.mastery_state),
-                quality_rating = COALESCE(excluded.quality_rating, vocabulary_progress.quality_rating),
+                quality_rating = CASE WHEN ? THEN NULL ELSE COALESCE(excluded.quality_rating, vocabulary_progress.quality_rating) END,
                 updated_at = excluded.updated_at
             """,
             (
@@ -139,6 +139,7 @@ def update_lesson_progress(
                 update.mastery_state,
                 update.quality_rating,
                 _timestamp(),
+                update.clear_quality_rating,
             ),
         )
         connection.commit()

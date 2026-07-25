@@ -77,6 +77,7 @@ class VocabularyProgressUpdate(BaseModel):
     lesson_id: str = Field(min_length=1, max_length=200)
     mastery_state: MasteryState | None = None
     quality_rating: QualityRating | None = None
+    clear_quality_rating: bool = False
 
 
 class VocabularyProgress(BaseModel):

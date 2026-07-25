@@ -40,6 +40,10 @@ async def test_profiles_keep_progress_and_quality_feedback(tmp_path: Path, monke
             f"/api/profiles/{profile['id']}/lessons/today/progress/1",
             json={"lesson_id": lesson_id, "mastery_state": "review", "quality_rating": "too_hard"},
         )
+        cleared = await client.put(
+            f"/api/profiles/{profile['id']}/lessons/today/progress/1",
+            json={"lesson_id": lesson_id, "clear_quality_rating": True},
+        )
         saved = await client.get(f"/api/profiles/{profile['id']}/lessons/today/progress")
 
     assert created.status_code == 201
@@ -49,9 +53,10 @@ async def test_profiles_keep_progress_and_quality_feedback(tmp_path: Path, monke
     assert reviewed.json()["known_items"] == 1
     assert reviewed.json()["rated_items"] == 2
     assert reviewed.json()["mastery_percent"] == 50
+    assert cleared.json()["items"][1]["quality_rating"] is None
     assert saved.json()["items"] == [
         {"vocabulary_index": 0, "mastery_state": "known", "quality_rating": None},
-        {"vocabulary_index": 1, "mastery_state": "review", "quality_rating": "too_hard"},
+        {"vocabulary_index": 1, "mastery_state": "review", "quality_rating": None},
     ]
 
 

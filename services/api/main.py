@@ -65,8 +65,10 @@ def save_today_progress(
     vocabulary_index: int,
     update: VocabularyProgressUpdate,
 ) -> LessonProgress:
-    if update.mastery_state is None and update.quality_rating is None:
-        raise HTTPException(422, "Provide mastery_state or quality_rating.")
+    if update.clear_quality_rating and update.quality_rating is not None:
+        raise HTTPException(422, "Provide a quality rating or clear it, not both.")
+    if update.mastery_state is None and update.quality_rating is None and not update.clear_quality_rating:
+        raise HTTPException(422, "Provide mastery_state, quality_rating, or clear_quality_rating.")
     lesson = current_lesson()
     if update.lesson_id != lesson.id:
         raise HTTPException(409, "Today's lesson changed. Reload the page before saving progress.")

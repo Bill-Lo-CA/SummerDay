@@ -136,7 +136,7 @@
 
   async function updateProgress(
     index: number,
-    update: { mastery_state?: MasteryState; quality_rating?: QualityRating }
+    update: { mastery_state?: MasteryState; quality_rating?: QualityRating; clear_quality_rating?: true }
   ): Promise<void> {
     if (activeProfileId === null || !lesson || saving) return;
     saving = true;
@@ -160,8 +160,12 @@
   }
 
   function updateQuality(index: number, event: Event): void {
-    const quality = (event.currentTarget as HTMLSelectElement).value as QualityRating;
-    if (quality) void updateProgress(index, { quality_rating: quality });
+    const quality = (event.currentTarget as HTMLSelectElement).value;
+    if (quality) {
+      void updateProgress(index, { quality_rating: quality as QualityRating });
+    } else {
+      void updateProgress(index, { clear_quality_rating: true });
+    }
   }
 
   onMount(async () => {
