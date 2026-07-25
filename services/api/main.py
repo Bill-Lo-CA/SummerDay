@@ -1,12 +1,14 @@
 import os
 import mimetypes
+import sqlite3
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
-from services.api.schemas import DailyLesson
+from services.api.learners import create_profile, lesson_progress, list_profiles, update_lesson_progress
+from services.api.schemas import DailyLesson, LearnerProfile, LearnerProfileCreate, LessonProgress, VocabularyProgressUpdate
 from services.audio.storage import resolve_media_path
 from services.config import application_date, application_timezone
 
@@ -19,13 +21,70 @@ app.add_middleware(
 )
 
 
-@app.get("/api/lessons/today", response_model=DailyLesson)
-def today_lesson() -> DailyLesson:
+def current_lesson() -> DailyLesson:
     data_dir = Path(os.getenv("SUMMERDAY_DATA_DIR", "data"))
     path = data_dir / "lessons" / f"{application_date().isoformat()}.json"
     if not path.exists():
         raise HTTPException(404, "Today's lesson has not been published.")
     return DailyLesson.model_validate_json(path.read_text())
+
+
+@app.get("/api/lessons/today", response_model=DailyLesson)
+def today_lesson() -> DailyLesson:
+    return current_lesson()
+
+
+@app.get("/api/profiles", response_model=list[LearnerProfile])
+def profiles() -> list[LearnerProfile]:
+    return list_profiles()
+
+
+@app.post("/api/profiles", response_model=LearnerProfile, status_code=201)
+def add_profile(profile: LearnerProfileCreate) -> LearnerProfile:
+    display_name = profile.display_name.strip()
+    if not display_name:
+        raise HTTPException(422, "Profile name cannot be blank.")
+    try:
+        return create_profile(display_name)
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(409, "A profile with that name already exists.") from exc
+
+
+@app.get("/api/profiles/{profile_id}/lessons/today/progress", response_model=LessonProgress)
+def today_progress(profile_id: int) -> LessonProgress:
+    lesson = current_lesson()
+    progress = lesson_progress(profile_id, lesson.id, len(lesson.core_vocabulary))
+    if progress is None:
+        raise HTTPException(404, "Profile not found.")
+    return progress
+
+
+@app.put("/api/profiles/{profile_id}/lessons/today/progress/{vocabulary_index}", response_model=LessonProgress)
+def save_today_progress(
+    profile_id: int,
+    vocabulary_index: int,
+    update: VocabularyProgressUpdate,
+) -> LessonProgress:
+    if update.clear_quality_rating and update.quality_rating is not None:
+        raise HTTPException(422, "Provide a quality rating or clear it, not both.")
+    if update.mastery_state is None and update.quality_rating is None and not update.clear_quality_rating:
+        raise HTTPException(422, "Provide mastery_state, quality_rating, or clear_quality_rating.")
+    lesson = current_lesson()
+    if update.lesson_id != lesson.id:
+        raise HTTPException(409, "Today's lesson changed. Reload the page before saving progress.")
+    if vocabulary_index < 0 or vocabulary_index >= len(lesson.core_vocabulary):
+        raise HTTPException(404, "Vocabulary item not found.")
+    progress = update_lesson_progress(
+        profile_id,
+        lesson.id,
+        vocabulary_index,
+        lesson.core_vocabulary[vocabulary_index].lexical_item,
+        update,
+        len(lesson.core_vocabulary),
+    )
+    if progress is None:
+        raise HTTPException(404, "Profile not found.")
+    return progress
 
 
 @app.get("/media/{asset_path:path}")

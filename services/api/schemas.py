@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 from services.audio.models import AudioAssetRef, LessonSentence, SpeechProfile
@@ -56,3 +58,39 @@ class DailyLesson(BaseModel):
     speech_profile: SpeechProfile | None = None
     learning_audio: AudioAssetRef | None = None
     natural_audio: AudioAssetRef | None = None
+
+
+MasteryState = Literal["known", "review"]
+QualityRating = Literal["too_easy", "suitable", "too_hard", "irrelevant"]
+
+
+class LearnerProfile(BaseModel):
+    id: int
+    display_name: str
+
+
+class LearnerProfileCreate(BaseModel):
+    display_name: str = Field(min_length=1, max_length=40)
+
+
+class VocabularyProgressUpdate(BaseModel):
+    lesson_id: str = Field(min_length=1, max_length=200)
+    mastery_state: MasteryState | None = None
+    quality_rating: QualityRating | None = None
+    clear_quality_rating: bool = False
+
+
+class VocabularyProgress(BaseModel):
+    vocabulary_index: int
+    mastery_state: MasteryState | None = None
+    quality_rating: QualityRating | None = None
+
+
+class LessonProgress(BaseModel):
+    lesson_id: str
+    total_items: int
+    rated_items: int
+    known_items: int
+    completion_percent: int
+    mastery_percent: int
+    items: list[VocabularyProgress] = Field(default_factory=list)
