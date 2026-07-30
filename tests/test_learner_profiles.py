@@ -5,7 +5,7 @@ import httpx
 import pytest
 
 from services.api.main import app
-from services.api.learners import list_profiles
+from services.api.learners import MIGRATION_1, SCHEMA_VERSION, list_profiles
 from services.config import application_date
 
 
@@ -45,6 +45,8 @@ def test_legacy_learner_database_migrates_without_losing_progress(tmp_path: Path
         INSERT INTO vocabulary_progress VALUES (1, 'legacy-lesson', 0, 'vivre', 'known', NULL, '2026-07-30T00:00:00+00:00');
         """
     )
+    connection.executescript(MIGRATION_1)
+    connection.execute("PRAGMA user_version = 1")
     connection.commit()
     connection.close()
     monkeypatch.setenv("SUMMERDAY_DATA_DIR", str(tmp_path))
@@ -53,7 +55,7 @@ def test_legacy_learner_database_migrates_without_losing_progress(tmp_path: Path
 
     connection = sqlite3.connect(database)
     try:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert connection.execute("SELECT mastery_state FROM vocabulary_progress").fetchone()[0] == "known"
         assert connection.execute("SELECT language_code FROM learner_language_profiles ORDER BY language_code").fetchall() == [
             ("en",),
@@ -67,12 +69,12 @@ def test_newer_learner_database_is_not_modified(tmp_path: Path, monkeypatch) -> 
     database = tmp_path / "learners.sqlite3"
     connection = sqlite3.connect(database)
     connection.execute("CREATE TABLE newer_schema_data (id INTEGER PRIMARY KEY)")
-    connection.execute("PRAGMA user_version = 2")
+    connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION + 1}")
     connection.commit()
     connection.close()
     monkeypatch.setenv("SUMMERDAY_DATA_DIR", str(tmp_path))
 
-    with pytest.raises(RuntimeError, match="newer than supported 1"):
+    with pytest.raises(RuntimeError, match=f"newer than supported {SCHEMA_VERSION}"):
         list_profiles()
 
     connection = sqlite3.connect(database)
