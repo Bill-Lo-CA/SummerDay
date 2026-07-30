@@ -118,10 +118,10 @@ def _connect() -> sqlite3.Connection:
 
 
 def _migrate(connection: sqlite3.Connection) -> None:
-    connection.executescript(BASE_SCHEMA)
     version = connection.execute("PRAGMA user_version").fetchone()[0]
     if version > SCHEMA_VERSION:
         raise RuntimeError(f"learner database schema version {version} is newer than supported {SCHEMA_VERSION}")
+    connection.executescript(BASE_SCHEMA)
     if version < 1:
         connection.executescript(MIGRATION_1)
         connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")

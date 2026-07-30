@@ -63,6 +63,27 @@ def test_legacy_learner_database_migrates_without_losing_progress(tmp_path: Path
         connection.close()
 
 
+def test_newer_learner_database_is_not_modified(tmp_path: Path, monkeypatch) -> None:
+    database = tmp_path / "learners.sqlite3"
+    connection = sqlite3.connect(database)
+    connection.execute("CREATE TABLE newer_schema_data (id INTEGER PRIMARY KEY)")
+    connection.execute("PRAGMA user_version = 2")
+    connection.commit()
+    connection.close()
+    monkeypatch.setenv("SUMMERDAY_DATA_DIR", str(tmp_path))
+
+    with pytest.raises(RuntimeError, match="newer than supported 1"):
+        list_profiles()
+
+    connection = sqlite3.connect(database)
+    try:
+        assert connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"
+        ).fetchall() == [("newer_schema_data",)]
+    finally:
+        connection.close()
+
+
 @pytest.mark.anyio
 async def test_profiles_keep_progress_and_quality_feedback(tmp_path: Path, monkeypatch) -> None:
     publish_today(tmp_path)
