@@ -1,5 +1,6 @@
 import os
 import sqlite3
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -31,7 +32,7 @@ CREATE TABLE IF NOT EXISTS vocabulary_progress (
 );
 """
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 3
 
 MIGRATION_1 = """
 CREATE TABLE IF NOT EXISTS learner_language_profiles (
@@ -105,6 +106,70 @@ CREATE TABLE IF NOT EXISTS calibration_events (
 );
 """
 
+MIGRATION_2 = """
+ALTER TABLE lexemes ADD COLUMN normalized_lemma TEXT;
+ALTER TABLE lexemes ADD COLUMN normalized_canonical_form TEXT;
+ALTER TABLE lexeme_senses ADD COLUMN needs_review INTEGER NOT NULL DEFAULT 0 CHECK (needs_review IN (0, 1));
+
+CREATE INDEX IF NOT EXISTS lexemes_normalized_lemma ON lexemes (language_code, normalized_lemma, part_of_speech);
+CREATE INDEX IF NOT EXISTS lexemes_normalized_canonical_form ON lexemes (language_code, normalized_canonical_form, part_of_speech);
+
+CREATE TABLE IF NOT EXISTS vocabulary_sources (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    version TEXT NOT NULL,
+    source_url TEXT NOT NULL,
+    license TEXT NOT NULL,
+    citation TEXT NOT NULL,
+    imported_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lexeme_sense_evidence (
+    lexeme_sense_id INTEGER NOT NULL REFERENCES lexeme_senses(id),
+    source_id TEXT NOT NULL REFERENCES vocabulary_sources(id),
+    source_record_id TEXT NOT NULL,
+    difficulty_score REAL,
+    display_cefr TEXT,
+    difficulty_confidence REAL,
+    frequency_score REAL,
+    usefulness_score REAL,
+    needs_review INTEGER NOT NULL DEFAULT 0 CHECK (needs_review IN (0, 1)),
+    PRIMARY KEY (lexeme_sense_id, source_id, source_record_id)
+);
+"""
+
+MIGRATION_3 = (
+    "ALTER TABLE lexeme_sense_evidence ADD COLUMN difficulty_source TEXT;",
+    "ALTER TABLE lexeme_senses ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1));",
+)
+
+MIGRATIONS = ((1, MIGRATION_1), (2, MIGRATION_2), (3, MIGRATION_3))
+
+
+def normalise(value: str) -> str:
+    return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+
+
+def _backfill_catalogue_values(connection: sqlite3.Connection) -> None:
+    rows = connection.execute("SELECT id, lemma, canonical_form FROM lexemes").fetchall()
+    connection.executemany(
+        "UPDATE lexemes SET normalized_lemma = ?, normalized_canonical_form = ? WHERE id = ?",
+        ((normalise(row["lemma"]), normalise(row["canonical_form"]), row["id"]) for row in rows),
+    )
+    connection.execute(
+        """
+        UPDATE lexeme_sense_evidence SET difficulty_source = CASE
+            WHEN source_id = 'cefrj-vocabulary-profile' THEN 'reviewed_cefr'
+            WHEN source_id = 'lexique' THEN 'frequency_derived'
+            WHEN difficulty_score IS NULL THEN 'usefulness_only'
+            ELSE COALESCE(
+                (SELECT difficulty_source FROM lexeme_senses WHERE id = lexeme_sense_id),
+                'reviewed_cefr'
+            )
+        END
+        """
+    )
+
 
 def _connect() -> sqlite3.Connection:
     data_dir = Path(os.getenv("SUMMERDAY_DATA_DIR", "data"))
@@ -122,9 +187,17 @@ def _migrate(connection: sqlite3.Connection) -> None:
     if version > SCHEMA_VERSION:
         raise RuntimeError(f"learner database schema version {version} is newer than supported {SCHEMA_VERSION}")
     connection.executescript(BASE_SCHEMA)
-    if version < 1:
-        connection.executescript(MIGRATION_1)
-        connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+    for migration_version, migration in MIGRATIONS:
+        if version < migration_version:
+            if migration_version == 3:
+                connection.execute("BEGIN")
+                for statement in migration:
+                    connection.execute(statement)
+                _backfill_catalogue_values(connection)
+            else:
+                connection.executescript(migration)
+            connection.execute(f"PRAGMA user_version = {migration_version}")
+            version = migration_version
         connection.commit()
 
 

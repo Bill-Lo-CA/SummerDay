@@ -108,6 +108,7 @@ class LexemeSense(BaseModel):
     usefulness_score: float | None = None
     grammar_metadata: str | None = None
     source_version: str | None = None
+    needs_review: bool = False
 
 
 class LearnerLexicalState(BaseModel):
