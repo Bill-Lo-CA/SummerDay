@@ -1,9 +1,11 @@
 from pathlib import Path
+import sqlite3
 
 import httpx
 import pytest
 
 from services.api.main import app
+from services.api.learners import list_profiles
 from services.config import application_date
 
 
@@ -17,6 +19,48 @@ def publish_today(tmp_path: Path) -> None:
     lesson_dir.mkdir()
     fixture = Path("content/fixtures/daily-lesson.json")
     (lesson_dir / f"{application_date().isoformat()}.json").write_text(fixture.read_text())
+
+
+def test_legacy_learner_database_migrates_without_losing_progress(tmp_path: Path, monkeypatch) -> None:
+    database = tmp_path / "learners.sqlite3"
+    connection = sqlite3.connect(database)
+    connection.executescript(
+        """
+        CREATE TABLE learner_profiles (
+            id INTEGER PRIMARY KEY,
+            display_name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE vocabulary_progress (
+            profile_id INTEGER NOT NULL REFERENCES learner_profiles(id),
+            lesson_id TEXT NOT NULL,
+            vocabulary_index INTEGER NOT NULL CHECK (vocabulary_index >= 0),
+            lexical_item TEXT NOT NULL,
+            mastery_state TEXT CHECK (mastery_state IN ('known', 'review') OR mastery_state IS NULL),
+            quality_rating TEXT CHECK (quality_rating IN ('too_easy', 'suitable', 'too_hard', 'irrelevant') OR quality_rating IS NULL),
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (profile_id, lesson_id, vocabulary_index)
+        );
+        INSERT INTO learner_profiles VALUES (1, 'Alex', '2026-07-30T00:00:00+00:00');
+        INSERT INTO vocabulary_progress VALUES (1, 'legacy-lesson', 0, 'vivre', 'known', NULL, '2026-07-30T00:00:00+00:00');
+        """
+    )
+    connection.commit()
+    connection.close()
+    monkeypatch.setenv("SUMMERDAY_DATA_DIR", str(tmp_path))
+
+    assert list_profiles()[0].display_name == "Alex"
+
+    connection = sqlite3.connect(database)
+    try:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert connection.execute("SELECT mastery_state FROM vocabulary_progress").fetchone()[0] == "known"
+        assert connection.execute("SELECT language_code FROM learner_language_profiles ORDER BY language_code").fetchall() == [
+            ("en",),
+            ("fr",),
+        ]
+    finally:
+        connection.close()
 
 
 @pytest.mark.anyio
@@ -58,6 +102,14 @@ async def test_profiles_keep_progress_and_quality_feedback(tmp_path: Path, monke
         {"vocabulary_index": 0, "mastery_state": "known", "quality_rating": None},
         {"vocabulary_index": 1, "mastery_state": "review", "quality_rating": None},
     ]
+    connection = sqlite3.connect(tmp_path / "learners.sqlite3")
+    try:
+        assert connection.execute(
+            "SELECT language_code FROM learner_language_profiles WHERE profile_id = ? ORDER BY language_code",
+            (profile["id"],),
+        ).fetchall() == [("en",), ("fr",)]
+    finally:
+        connection.close()
 
 
 @pytest.mark.anyio
