@@ -1,6 +1,8 @@
 import os
 
-from services.config import load_dotenv
+import pytest
+
+from services.config import load_dotenv, supported_language_codes
 
 
 def test_load_dotenv_uses_existing_environment(monkeypatch, tmp_path) -> None:
@@ -13,3 +15,16 @@ def test_load_dotenv_uses_existing_environment(monkeypatch, tmp_path) -> None:
 
     assert os.environ["SUMMERDAY_TEST_FILE"] == "file"
     assert os.environ["SUMMERDAY_TEST_EXISTING"] == "environment"
+
+
+def test_supported_language_codes_are_configurable(monkeypatch) -> None:
+    monkeypatch.setenv("SUMMERDAY_SUPPORTED_LANGUAGES", "en,fr")
+
+    assert supported_language_codes() == ("en", "fr")
+
+
+def test_supported_language_codes_reject_unknown_values(monkeypatch) -> None:
+    monkeypatch.setenv("SUMMERDAY_SUPPORTED_LANGUAGES", "fr,de")
+
+    with pytest.raises(RuntimeError, match="unsupported language codes: de"):
+        supported_language_codes()

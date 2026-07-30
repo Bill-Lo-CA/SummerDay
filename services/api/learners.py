@@ -9,9 +9,10 @@ from services.api.schemas import (
     VocabularyProgress,
     VocabularyProgressUpdate,
 )
+from services.config import supported_language_codes
 
 
-SCHEMA = """
+BASE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS learner_profiles (
     id INTEGER PRIMARY KEY,
     display_name TEXT NOT NULL COLLATE NOCASE UNIQUE,
@@ -30,6 +31,80 @@ CREATE TABLE IF NOT EXISTS vocabulary_progress (
 );
 """
 
+SCHEMA_VERSION = 1
+
+MIGRATION_1 = """
+CREATE TABLE IF NOT EXISTS learner_language_profiles (
+    profile_id INTEGER NOT NULL REFERENCES learner_profiles(id),
+    language_code TEXT NOT NULL,
+    vocabulary_ability REAL,
+    ability_confidence REAL,
+    display_cefr TEXT,
+    article_target_difficulty REAL,
+    daily_new_item_limit INTEGER NOT NULL DEFAULT 5 CHECK (daily_new_item_limit >= 1),
+    is_enabled INTEGER NOT NULL DEFAULT 1 CHECK (is_enabled IN (0, 1)),
+    placement_provider TEXT,
+    placement_version TEXT,
+    last_calibrated_at TEXT,
+    PRIMARY KEY (profile_id, language_code)
+);
+
+CREATE TABLE IF NOT EXISTS lexemes (
+    id INTEGER PRIMARY KEY,
+    language_code TEXT NOT NULL,
+    lemma TEXT NOT NULL,
+    canonical_form TEXT NOT NULL,
+    part_of_speech TEXT NOT NULL,
+    multiword_expression INTEGER NOT NULL DEFAULT 0 CHECK (multiword_expression IN (0, 1)),
+    UNIQUE (language_code, canonical_form, part_of_speech)
+);
+
+CREATE TABLE IF NOT EXISTS lexeme_senses (
+    id INTEGER PRIMARY KEY,
+    lexeme_id INTEGER NOT NULL REFERENCES lexemes(id),
+    definition_key TEXT NOT NULL,
+    difficulty_score REAL,
+    display_cefr TEXT,
+    difficulty_confidence REAL,
+    difficulty_source TEXT,
+    frequency_score REAL,
+    usefulness_score REAL,
+    grammar_metadata TEXT,
+    source_version TEXT,
+    UNIQUE (lexeme_id, definition_key)
+);
+
+CREATE TABLE IF NOT EXISTS learner_lexical_states (
+    profile_id INTEGER NOT NULL REFERENCES learner_profiles(id),
+    lexeme_sense_id INTEGER NOT NULL REFERENCES lexeme_senses(id),
+    status TEXT NOT NULL DEFAULT 'unknown' CHECK (status IN (
+        'unknown', 'probable_known', 'probable_unknown', 'learning', 'known', 'deferred', 'suspended'
+    )),
+    first_seen_at TEXT,
+    last_seen_at TEXT,
+    last_feedback_at TEXT,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (profile_id, lexeme_sense_id)
+);
+
+CREATE TABLE IF NOT EXISTS calibration_events (
+    id INTEGER PRIMARY KEY,
+    profile_id INTEGER NOT NULL REFERENCES learner_profiles(id),
+    language_code TEXT NOT NULL,
+    lexeme_sense_id INTEGER REFERENCES lexeme_senses(id),
+    lesson_id TEXT,
+    event_type TEXT NOT NULL CHECK (event_type IN (
+        'placement_correct', 'placement_incorrect', 'already_known', 'good_fit', 'too_hard',
+        'verified_correct', 'verified_incorrect'
+    )),
+    item_difficulty REAL,
+    ability_before REAL,
+    ability_after REAL,
+    evidence_weight REAL NOT NULL,
+    occurred_at TEXT NOT NULL
+);
+"""
+
 
 def _connect() -> sqlite3.Connection:
     data_dir = Path(os.getenv("SUMMERDAY_DATA_DIR", "data"))
@@ -37,8 +112,34 @@ def _connect() -> sqlite3.Connection:
     connection = sqlite3.connect(data_dir / "learners.sqlite3")
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
-    connection.executescript(SCHEMA)
+    _migrate(connection)
+    _add_missing_language_profiles(connection)
     return connection
+
+
+def _migrate(connection: sqlite3.Connection) -> None:
+    version = connection.execute("PRAGMA user_version").fetchone()[0]
+    if version > SCHEMA_VERSION:
+        raise RuntimeError(f"learner database schema version {version} is newer than supported {SCHEMA_VERSION}")
+    connection.executescript(BASE_SCHEMA)
+    if version < 1:
+        connection.executescript(MIGRATION_1)
+        connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        connection.commit()
+
+
+def _add_missing_language_profiles(connection: sqlite3.Connection, profile_id: int | None = None) -> None:
+    profile_clause = "WHERE id = ?" if profile_id is not None else ""
+    parameters = (profile_id,) if profile_id is not None else ()
+    for language_code in supported_language_codes():
+        connection.execute(
+            f"""
+            INSERT OR IGNORE INTO learner_language_profiles (profile_id, language_code)
+            SELECT id, ? FROM learner_profiles {profile_clause}
+            """,
+            (language_code, *parameters),
+        )
+    connection.commit()
 
 
 def _timestamp() -> str:
@@ -65,6 +166,7 @@ def create_profile(display_name: str) -> LearnerProfile:
             "INSERT INTO learner_profiles (display_name, created_at) VALUES (?, ?)",
             (display_name, _timestamp()),
         )
+        _add_missing_language_profiles(connection, cursor.lastrowid)
         connection.commit()
         return LearnerProfile(id=cursor.lastrowid, display_name=display_name)
     finally:
