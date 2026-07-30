@@ -46,6 +46,12 @@ def test_legacy_learner_database_migrates_without_losing_progress(tmp_path: Path
         """
     )
     connection.executescript(MIGRATION_1)
+    connection.execute(
+        """
+        INSERT INTO lexemes (language_code, lemma, canonical_form, part_of_speech, multiword_expression)
+        VALUES ('fr', 'Café', 'Café', 'noun', 0)
+        """
+    )
     connection.execute("PRAGMA user_version = 1")
     connection.commit()
     connection.close()
@@ -57,6 +63,9 @@ def test_legacy_learner_database_migrates_without_losing_progress(tmp_path: Path
     try:
         assert connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert connection.execute("SELECT mastery_state FROM vocabulary_progress").fetchone()[0] == "known"
+        assert connection.execute(
+            "SELECT normalized_lemma, normalized_canonical_form FROM lexemes"
+        ).fetchone() == ("café", "café")
         assert connection.execute("SELECT language_code FROM learner_language_profiles ORDER BY language_code").fetchall() == [
             ("en",),
             ("fr",),

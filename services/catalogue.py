@@ -12,7 +12,7 @@ from itertools import chain
 from pathlib import Path
 from typing import TextIO
 
-from services.api.learners import _connect, _timestamp
+from services.api.learners import _connect, _timestamp, normalise
 from services.api.schemas import LexemeSense
 
 
@@ -94,10 +94,6 @@ POS_ALIASES = {
     "ver": "verb",
     "verb": "verb",
 }
-
-
-def normalise(value: str) -> str:
-    return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
 
 
 def _normalise_pos(value: str) -> str:
@@ -361,15 +357,16 @@ def _upsert_record(connection: sqlite3.Connection, record: VocabularyRecord) -> 
         """
         INSERT INTO lexeme_sense_evidence (
             lexeme_sense_id, source_id, source_record_id, difficulty_score, display_cefr,
-            difficulty_confidence, frequency_score, usefulness_score, needs_review
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            difficulty_confidence, frequency_score, usefulness_score, needs_review, difficulty_source
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(lexeme_sense_id, source_id, source_record_id) DO UPDATE SET
             difficulty_score = excluded.difficulty_score,
             display_cefr = excluded.display_cefr,
             difficulty_confidence = excluded.difficulty_confidence,
             frequency_score = excluded.frequency_score,
             usefulness_score = excluded.usefulness_score,
-            needs_review = excluded.needs_review
+            needs_review = excluded.needs_review,
+            difficulty_source = excluded.difficulty_source
         """,
         (
             sense["id"],
@@ -381,6 +378,56 @@ def _upsert_record(connection: sqlite3.Connection, record: VocabularyRecord) -> 
             record.frequency_score,
             record.usefulness_score,
             record.needs_review,
+            record.difficulty_source,
+        ),
+    )
+
+
+def _refresh_sense(connection: sqlite3.Connection, sense_id: int) -> None:
+    rows = connection.execute(
+        """
+        SELECT e.*, v.version AS source_version
+        FROM lexeme_sense_evidence AS e
+        JOIN vocabulary_sources AS v ON v.id = e.source_id
+        WHERE e.lexeme_sense_id = ?
+        ORDER BY e.source_id, e.source_record_id
+        """,
+        (sense_id,),
+    ).fetchall()
+    if not rows:
+        connection.execute(
+            """
+            UPDATE lexeme_senses SET
+                difficulty_score = NULL, display_cefr = NULL, difficulty_confidence = NULL,
+                difficulty_source = NULL, frequency_score = NULL, usefulness_score = NULL,
+                source_version = NULL, needs_review = 0, is_active = 0
+            WHERE id = ?
+            """,
+            (sense_id,),
+        )
+        return
+    difficulty_rows = [row for row in rows if row["difficulty_score"] is not None]
+    primary = max(
+        difficulty_rows or rows,
+        key=lambda row: (_difficulty_priority(row["difficulty_source"]), row["difficulty_confidence"] or 0.0),
+    )
+    connection.execute(
+        """
+        UPDATE lexeme_senses SET
+            difficulty_score = ?, display_cefr = ?, difficulty_confidence = ?, difficulty_source = ?,
+            frequency_score = ?, usefulness_score = ?, source_version = ?, needs_review = ?, is_active = 1
+        WHERE id = ?
+        """,
+        (
+            primary["difficulty_score"],
+            primary["display_cefr"],
+            primary["difficulty_confidence"],
+            primary["difficulty_source"],
+            max((row["frequency_score"] for row in rows if row["frequency_score"] is not None), default=None),
+            max((row["usefulness_score"] for row in rows if row["usefulness_score"] is not None), default=None),
+            primary["source_version"],
+            primary["needs_review"] if difficulty_rows else any(row["needs_review"] for row in rows),
+            sense_id,
         ),
     )
 
@@ -388,12 +435,35 @@ def _upsert_record(connection: sqlite3.Connection, record: VocabularyRecord) -> 
 def import_records(records: Iterable[VocabularyRecord]) -> int:
     connection = _connect()
     try:
-        count = 0
-        for record in records:
-            _save_source(connection, record.source)
-            _upsert_record(connection, record)
-            count += 1
-        connection.commit()
+        iterator = iter(records)
+        try:
+            first = next(iterator)
+        except StopIteration:
+            return 0
+        source = first.source
+        with connection:
+            existing = connection.execute(
+                "SELECT version FROM vocabulary_sources WHERE id = ?", (source.id,)
+            ).fetchone()
+            affected_sense_ids: list[int] = []
+            if existing is not None and existing["version"] != source.version:
+                affected_sense_ids = [
+                    row["lexeme_sense_id"]
+                    for row in connection.execute(
+                        "SELECT DISTINCT lexeme_sense_id FROM lexeme_sense_evidence WHERE source_id = ?",
+                        (source.id,),
+                    )
+                ]
+                connection.execute("DELETE FROM lexeme_sense_evidence WHERE source_id = ?", (source.id,))
+            _save_source(connection, source)
+            count = 0
+            for record in chain((first,), iterator):
+                if record.source != source:
+                    raise ValueError("import_records accepts one source at a time")
+                _upsert_record(connection, record)
+                count += 1
+            for sense_id in affected_sense_ids:
+                _refresh_sense(connection, sense_id)
         return count
     finally:
         connection.close()
@@ -419,31 +489,24 @@ def import_catalogue(
 def lookup_senses(language_code: str, lexical_item: str, part_of_speech: str | None = None) -> list[LexemeSense]:
     connection = _connect()
     try:
-        clauses = ["l.language_code = ?", "(l.canonical_form = ? OR l.lemma = ?)"]
-        parameters: list[str] = [language_code, lexical_item, lexical_item]
+        normalized = normalise(lexical_item)
+        clauses = [
+            "l.language_code = ?",
+            "s.is_active = 1",
+            "(l.canonical_form = ? OR l.lemma = ? OR l.normalized_canonical_form = ? OR l.normalized_lemma = ?)",
+        ]
+        parameters: list[str] = [language_code, lexical_item, lexical_item, normalized, normalized]
         if part_of_speech:
             clauses.append("l.part_of_speech = ?")
             parameters.append(_normalise_pos(part_of_speech))
         rows = connection.execute(
             f"""
-            SELECT s.* FROM lexeme_senses AS s
+            SELECT DISTINCT s.* FROM lexeme_senses AS s
             JOIN lexemes AS l ON l.id = s.lexeme_id
             WHERE {' AND '.join(clauses)} ORDER BY s.id
             """,
             parameters,
         ).fetchall()
-        if not rows:
-            clauses[1] = "(l.normalized_canonical_form = ? OR l.normalized_lemma = ?)"
-            normalized = normalise(lexical_item)
-            parameters[1:3] = [normalized, normalized]
-            rows = connection.execute(
-                f"""
-                SELECT s.* FROM lexeme_senses AS s
-                JOIN lexemes AS l ON l.id = s.lexeme_id
-                WHERE {' AND '.join(clauses)} ORDER BY s.id
-                """,
-                parameters,
-            ).fetchall()
         return [
             LexemeSense(
                 id=row["id"],

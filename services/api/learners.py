@@ -1,5 +1,6 @@
 import os
 import sqlite3
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -31,7 +32,7 @@ CREATE TABLE IF NOT EXISTS vocabulary_progress (
 );
 """
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 MIGRATION_1 = """
 CREATE TABLE IF NOT EXISTS learner_language_profiles (
@@ -137,7 +138,37 @@ CREATE TABLE IF NOT EXISTS lexeme_sense_evidence (
 );
 """
 
-MIGRATIONS = ((1, MIGRATION_1), (2, MIGRATION_2))
+MIGRATION_3 = (
+    "ALTER TABLE lexeme_sense_evidence ADD COLUMN difficulty_source TEXT;",
+    "ALTER TABLE lexeme_senses ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1));",
+)
+
+MIGRATIONS = ((1, MIGRATION_1), (2, MIGRATION_2), (3, MIGRATION_3))
+
+
+def normalise(value: str) -> str:
+    return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+
+
+def _backfill_catalogue_values(connection: sqlite3.Connection) -> None:
+    rows = connection.execute("SELECT id, lemma, canonical_form FROM lexemes").fetchall()
+    connection.executemany(
+        "UPDATE lexemes SET normalized_lemma = ?, normalized_canonical_form = ? WHERE id = ?",
+        ((normalise(row["lemma"]), normalise(row["canonical_form"]), row["id"]) for row in rows),
+    )
+    connection.execute(
+        """
+        UPDATE lexeme_sense_evidence SET difficulty_source = CASE
+            WHEN source_id = 'cefrj-vocabulary-profile' THEN 'reviewed_cefr'
+            WHEN source_id = 'lexique' THEN 'frequency_derived'
+            WHEN difficulty_score IS NULL THEN 'usefulness_only'
+            ELSE COALESCE(
+                (SELECT difficulty_source FROM lexeme_senses WHERE id = lexeme_sense_id),
+                'reviewed_cefr'
+            )
+        END
+        """
+    )
 
 
 def _connect() -> sqlite3.Connection:
@@ -158,7 +189,13 @@ def _migrate(connection: sqlite3.Connection) -> None:
     connection.executescript(BASE_SCHEMA)
     for migration_version, migration in MIGRATIONS:
         if version < migration_version:
-            connection.executescript(migration)
+            if migration_version == 3:
+                connection.execute("BEGIN")
+                for statement in migration:
+                    connection.execute(statement)
+                _backfill_catalogue_values(connection)
+            else:
+                connection.executescript(migration)
             connection.execute(f"PRAGMA user_version = {migration_version}")
             version = migration_version
         connection.commit()
