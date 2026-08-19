@@ -7,8 +7,23 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
-from services.api.learners import create_profile, lesson_progress, list_profiles, update_lesson_progress
-from services.api.schemas import DailyLesson, LearnerProfile, LearnerProfileCreate, LessonProgress, VocabularyProgressUpdate
+from services.api.learners import (
+    create_profile,
+    lesson_progress,
+    list_profiles,
+    placement_results,
+    save_manual_placement,
+    update_lesson_progress,
+)
+from services.api.schemas import (
+    DailyLesson,
+    LearnerProfile,
+    LearnerProfileCreate,
+    LessonProgress,
+    PlacementManualOverride,
+    PlacementResult,
+    VocabularyProgressUpdate,
+)
 from services.audio.storage import resolve_media_path
 from services.config import application_date, application_timezone
 
@@ -16,7 +31,7 @@ app = FastAPI(title="SummerDay API")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173"],
-    allow_methods=["GET"],
+    allow_methods=["GET", "POST", "PUT"],
     allow_headers=["*"],
 )
 
@@ -48,6 +63,25 @@ def add_profile(profile: LearnerProfileCreate) -> LearnerProfile:
         return create_profile(display_name)
     except sqlite3.IntegrityError as exc:
         raise HTTPException(409, "A profile with that name already exists.") from exc
+
+
+@app.get("/api/profiles/{profile_id}/placements", response_model=list[PlacementResult])
+def profile_placements(profile_id: int) -> list[PlacementResult]:
+    results = placement_results(profile_id)
+    if results is None:
+        raise HTTPException(404, "Profile not found.")
+    return results
+
+
+@app.post("/api/profiles/{profile_id}/placements/manual", response_model=PlacementResult, status_code=201)
+def save_manual_profile_placement(profile_id: int, override: PlacementManualOverride) -> PlacementResult:
+    try:
+        result = save_manual_placement(profile_id, override)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if result is None:
+        raise HTTPException(404, "Profile not found.")
+    return result
 
 
 @app.get("/api/profiles/{profile_id}/lessons/today/progress", response_model=LessonProgress)

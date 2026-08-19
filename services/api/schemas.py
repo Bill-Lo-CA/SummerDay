@@ -87,6 +87,24 @@ class LearnerLanguageProfile(BaseModel):
     last_calibrated_at: str | None = None
 
 
+class PlacementManualOverride(BaseModel):
+    language_code: str = Field(pattern="^[a-z]{2}$")
+    vocabulary_ability: float = Field(ge=0, le=100)
+    ability_confidence: float = Field(ge=0, le=1)
+
+
+class PlacementResult(BaseModel):
+    session_id: int
+    language_code: str
+    vocabulary_ability: float
+    ability_confidence: float
+    display_cefr: str
+    answered_items: int = Field(ge=0)
+    provider_name: str
+    provider_version: str
+    completed_at: str
+
+
 class Lexeme(BaseModel):
     id: int
     language_code: str

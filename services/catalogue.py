@@ -12,7 +12,7 @@ from itertools import chain
 from pathlib import Path
 from typing import TextIO
 
-from services.api.learners import _connect, _timestamp, normalise
+from services.api.learners import _connect, _timestamp, cefr_for_score, normalise
 from services.api.schemas import LexemeSense
 
 
@@ -108,13 +108,6 @@ def _definition_key(language_code: str, lemma: str, part_of_speech: str) -> str:
 def _frequency_difficulty(frequency: float) -> float:
     # ponytail: frequency is a starting proxy; replace it with reviewed French CEFR data when available.
     return round(max(0.0, min(100.0, 100.0 - 20.0 * math.log10(frequency + 1.0))), 2)
-
-
-def _score_cefr(score: float) -> str:
-    for ceiling, cefr in ((20, "A1"), (40, "A2"), (60, "B1"), (80, "B2"), (90, "C1")):
-        if score <= ceiling:
-            return cefr
-    return "C2"
 
 
 def cefrj_records(path: Path) -> Iterator[VocabularyRecord]:
@@ -213,7 +206,7 @@ def lexique_records(path: Path) -> Iterator[VocabularyRecord]:
             definition_key=_definition_key("fr", lemma, normalized_pos),
             difficulty_source="frequency_derived",
             difficulty_score=score,
-            display_cefr=_score_cefr(score),
+            display_cefr=cefr_for_score(score),
             difficulty_confidence=0.5,
             frequency_score=frequency,
             needs_review=True,

@@ -13,6 +13,13 @@
     </a>
   </section>
 
+  <section class="placement" aria-labelledby="placement-heading">
+    <p class="eyebrow">Vocabulary placement</p>
+    <h2 id="placement-heading">Set your starting point</h2>
+    <p>Choose a continuous starting score for French or English. You can retake it at any time.</p>
+    <a href="/placement">Open vocabulary placement →</a>
+  </section>
+
   <section class="reference" aria-labelledby="reference-heading">
     <p class="eyebrow">Reference</p>
     <h2 id="reference-heading">French alphabet</h2>
@@ -30,11 +37,11 @@
   a { color: #8a3c2e; }
   .intro { margin: 1rem 0 2rem; color: #586760; font-size: 1.2rem; }
   .eyebrow { margin: 0 0 .5rem; color: #a34332; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
-  .calendar, .reference { margin-top: 2rem; padding: 1.2rem; border: 1px solid #d9d0bf; border-radius: 1rem; background: #fffdf8; }
+  .calendar, .placement, .reference { margin-top: 2rem; padding: 1.2rem; border: 1px solid #d9d0bf; border-radius: 1rem; background: #fffdf8; }
   .today { display: grid; gap: .4rem; color: inherit; text-decoration: none; }
   .today:hover strong, .today:focus-visible strong { color: #8a3c2e; text-decoration: underline; }
   .today span { color: #a34332; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
   .today strong { font-size: 1.5rem; }
   .today small { color: #586760; }
-  .reference p:not(.eyebrow) { color: #586760; }
+  .placement p:not(.eyebrow), .reference p:not(.eyebrow) { color: #586760; }
 </style>
